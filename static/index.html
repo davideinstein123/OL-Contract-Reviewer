@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OL Contract Reviewer</title>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --orange: #F97316;
+      --orange-dark: #EA6C0A;
+      --navy: #1E293B;
+      --navy-light: #334155;
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --border: #E2E8F0;
+      --text: #0F172A;
+      --muted: #64748B;
+      --radius: 8px;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* Header */
+    header {
+      background: var(--navy);
+      color: #fff;
+      padding: 0 2rem;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      height: 60px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+    }
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .logo-dot {
+      width: 10px;
+      height: 10px;
+      background: var(--orange);
+      border-radius: 50%;
+    }
+    .logo-sub {
+      font-size: 0.75rem;
+      color: #94A3B8;
+      font-weight: 400;
+      margin-top: 1px;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 0;
+      background: var(--navy);
+      padding: 0 2rem;
+      border-bottom: 2px solid var(--orange);
+    }
+    .tab-btn {
+      background: none;
+      border: none;
+      color: #94A3B8;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 0.75rem 1.25rem;
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+      margin-bottom: -2px;
+      transition: color 0.15s, border-color 0.15s;
+    }
+    .tab-btn:hover { color: #fff; }
+    .tab-btn.active {
+      color: var(--orange);
+      border-bottom-color: var(--orange);
+    }
+
+    /* Layout */
+    .container {
+      max-width: 900px;
+      margin: 2rem auto;
+      padding: 0 1.5rem;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Card */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+    .card h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--navy);
+      margin-bottom: 1rem;
+    }
+
+    /* Drop zone */
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 2.5rem 1.5rem;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--orange);
+      background: #FFF7ED;
+    }
+    .drop-icon {
+      font-size: 2.5rem;
+      margin-bottom: 0.5rem;
+    }
+    .drop-zone p {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .drop-zone strong { color: var(--orange); cursor: pointer; }
+    #file-input { display: none; }
+    .file-chosen {
+      margin-top: 0.75rem;
+      font-size: 0.85rem;
+      color: var(--navy-light);
+      font-weight: 500;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.6rem 1.25rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+      border-radius: var(--radius);
+      border: none;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .btn-primary {
+      background: var(--orange);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--orange-dark); }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-secondary {
+      background: var(--navy);
+      color: #fff;
+    }
+    .btn-secondary:hover { background: var(--navy-light); }
+    .btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Spinner */
+    .spinner-wrap {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      padding: 2rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .spinner-wrap.visible { display: flex; }
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border: 4px solid var(--border);
+      border-top-color: var(--orange);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Review output */
+    .review-output {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem 2rem;
+    }
+    .review-output.visible { display: block; }
+    .review-output h1, .review-output h2, .review-output h3 {
+      color: var(--navy);
+      margin: 1.25rem 0 0.5rem;
+    }
+    .review-output h1 { font-size: 1.3rem; border-bottom: 2px solid var(--orange); padding-bottom: 0.4rem; }
+    .review-output h2 { font-size: 1.1rem; }
+    .review-output h3 { font-size: 1rem; }
+    .review-output p { line-height: 1.7; margin-bottom: 0.75rem; color: #1E293B; }
+    .review-output ul, .review-output ol {
+      padding-left: 1.5rem;
+      margin-bottom: 0.75rem;
+    }
+    .review-output li { line-height: 1.7; margin-bottom: 0.3rem; }
+    .review-output strong { color: var(--navy); }
+    .review-output blockquote {
+      border-left: 3px solid var(--orange);
+      padding-left: 1rem;
+      color: var(--muted);
+      margin: 0.75rem 0;
+    }
+    .review-output code {
+      background: #F1F5F9;
+      padding: 0.15em 0.4em;
+      border-radius: 4px;
+      font-size: 0.875em;
+    }
+    .review-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1.25rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .review-header h2 { margin: 0; font-size: 1rem; color: var(--navy); }
+
+    /* Error */
+    .error-box {
+      display: none;
+      background: #FEF2F2;
+      border: 1px solid #FECACA;
+      color: #DC2626;
+      border-radius: var(--radius);
+      padding: 1rem 1.25rem;
+      font-size: 0.9rem;
+      margin-top: 1rem;
+    }
+    .error-box.visible { display: block; }
+
+    /* Criteria editor */
+    .criteria-textarea {
+      width: 100%;
+      min-height: 480px;
+      font-family: "SF Mono", "Fira Code", Consolas, monospace;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem;
+      resize: vertical;
+      color: var(--text);
+      background: #FAFAFA;
+      transition: border-color 0.15s;
+    }
+    .criteria-textarea:focus {
+      outline: none;
+      border-color: var(--orange);
+    }
+    .criteria-actions {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin-top: 0.75rem;
+    }
+    .save-msg {
+      font-size: 0.85rem;
+      color: #16A34A;
+      display: none;
+    }
+    .save-msg.visible { display: inline; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-dot"></div>
+    <div>
+      <div>OL Contract Reviewer</div>
+      <div class="logo-sub">Orange Line</div>
+    </div>
+  </div>
+</header>
+
+<div class="tabs">
+  <button class="tab-btn active" data-tab="review">Review Contract</button>
+  <button class="tab-btn" data-tab="criteria">Manage Criteria</button>
+</div>
+
+<!-- REVIEW TAB -->
+<div class="container">
+  <div id="tab-review" class="tab-panel active">
+
+    <div class="card">
+      <h2>Upload Contract</h2>
+      <div class="drop-zone" id="drop-zone">
+        <div class="drop-icon">📄</div>
+        <p>Drag and drop your contract here, or <strong id="browse-link">browse to upload</strong></p>
+        <p>Supports PDF and TXT files</p>
+        <div class="file-chosen" id="file-chosen"></div>
+      </div>
+      <input type="file" id="file-input" accept=".pdf,.txt,application/pdf,text/plain" />
+    </div>
+
+    <div style="margin-bottom: 1.5rem;">
+      <button class="btn btn-primary" id="review-btn" disabled>
+        <span>Review Contract</span>
+      </button>
+    </div>
+
+    <div class="spinner-wrap" id="spinner">
+      <div class="spinner"></div>
+      <span>Reviewing contract with Claude — this may take a moment…</span>
+    </div>
+
+    <div class="error-box" id="review-error"></div>
+
+    <div class="review-output" id="review-output">
+      <div class="review-header">
+        <h2>Review Report</h2>
+        <button class="btn btn-secondary" id="copy-btn" style="font-size:0.8rem;padding:0.4rem 0.9rem;">Copy</button>
+      </div>
+      <div id="review-content"></div>
+    </div>
+
+  </div>
+
+  <!-- CRITERIA TAB -->
+  <div id="tab-criteria" class="tab-panel">
+    <div class="card">
+      <h2>Review Criteria</h2>
+      <p style="font-size:0.88rem;color:var(--muted);margin-bottom:1rem;">
+        Edit the criteria used to evaluate contracts. Changes are saved to <code>criteria.md</code> on the server.
+      </p>
+      <textarea class="criteria-textarea" id="criteria-textarea" spellcheck="false"></textarea>
+      <div class="criteria-actions">
+        <button class="btn btn-primary" id="save-criteria-btn">Save Criteria</button>
+        <span class="save-msg" id="save-msg">Saved successfully.</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // --- Tabs ---
+  const tabBtns = document.querySelectorAll('.tab-btn');
+  const tabPanels = document.querySelectorAll('.tab-panel');
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      tabBtns.forEach(b => b.classList.toggle('active', b === btn));
+      tabPanels.forEach(p => p.classList.toggle('active', p.id === `tab-${target}`));
+    });
+  });
+
+  // --- File Upload ---
+  const dropZone = document.getElementById('drop-zone');
+  const fileInput = document.getElementById('file-input');
+  const fileChosen = document.getElementById('file-chosen');
+  const reviewBtn = document.getElementById('review-btn');
+  let selectedFile = null;
+
+  document.getElementById('browse-link').addEventListener('click', () => fileInput.click());
+  dropZone.addEventListener('click', () => fileInput.click());
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) selectFile(fileInput.files[0]);
+  });
+
+  dropZone.addEventListener('dragover', e => {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    const f = e.dataTransfer.files[0];
+    if (f) selectFile(f);
+  });
+
+  function selectFile(f) {
+    selectedFile = f;
+    fileChosen.textContent = `Selected: ${f.name}`;
+    reviewBtn.disabled = false;
+  }
+
+  // --- Review ---
+  const spinner = document.getElementById('spinner');
+  const reviewOutput = document.getElementById('review-output');
+  const reviewContent = document.getElementById('review-content');
+  const reviewError = document.getElementById('review-error');
+
+  reviewBtn.addEventListener('click', async () => {
+    if (!selectedFile) return;
+
+    // Reset UI
+    reviewOutput.classList.remove('visible');
+    reviewError.classList.remove('visible');
+    spinner.classList.add('visible');
+    reviewBtn.disabled = true;
+
+    try {
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+
+      const res = await fetch('/review', { method: 'POST', body: formData });
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.detail || `Server error ${res.status}`);
+      }
+
+      reviewContent.innerHTML = marked.parse(data.review || '');
+      reviewOutput.classList.add('visible');
+      reviewOutput.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      reviewError.textContent = `Error: ${err.message}`;
+      reviewError.classList.add('visible');
+    } finally {
+      spinner.classList.remove('visible');
+      reviewBtn.disabled = false;
+    }
+  });
+
+  // Copy button
+  document.getElementById('copy-btn').addEventListener('click', () => {
+    const text = reviewContent.innerText;
+    navigator.clipboard.writeText(text).then(() => {
+      const btn = document.getElementById('copy-btn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => btn.textContent = 'Copy', 2000);
+    });
+  });
+
+  // --- Criteria ---
+  const criteriaTextarea = document.getElementById('criteria-textarea');
+  const saveCriteriaBtn = document.getElementById('save-criteria-btn');
+  const saveMsg = document.getElementById('save-msg');
+
+  async function loadCriteria() {
+    try {
+      const res = await fetch('/criteria');
+      const data = await res.json();
+      criteriaTextarea.value = data.criteria || '';
+    } catch (e) {
+      criteriaTextarea.value = '# Failed to load criteria';
+    }
+  }
+  loadCriteria();
+
+  saveCriteriaBtn.addEventListener('click', async () => {
+    saveCriteriaBtn.disabled = true;
+    saveMsg.classList.remove('visible');
+    try {
+      const res = await fetch('/criteria', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ criteria: criteriaTextarea.value }),
+      });
+      if (!res.ok) throw new Error('Save failed');
+      saveMsg.classList.add('visible');
+      setTimeout(() => saveMsg.classList.remove('visible'), 3000);
+    } catch (e) {
+      alert('Failed to save criteria: ' + e.message);
+    } finally {
+      saveCriteriaBtn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
