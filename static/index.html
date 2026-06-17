@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OL Contract Reviewer</title>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -276,6 +277,16 @@
       display: none;
     }
     .save-msg.visible { display: inline; }
+
+    /* History list */
+    .history-item { display: flex; justify-content: space-between; align-items: center; padding: 0.85rem 1rem; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 0.6rem; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+    .history-item:hover { border-color: var(--orange); background: #FFF7ED; }
+    .history-item .meta { display: flex; flex-direction: column; gap: 0.15rem; }
+    .history-item .fname { font-weight: 600; color: var(--navy); font-size: 0.9rem; }
+    .history-item .date { font-size: 0.78rem; color: var(--muted); }
+    .history-item .del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1.1rem; padding: 0.2rem 0.5rem; border-radius: 4px; }
+    .history-item .del:hover { color: #DC2626; background: #FEF2F2; }
+    #history-output { margin-top: 1.5rem; }
   </style>
 </head>
 <body>
@@ -293,6 +304,7 @@
 <div class="tabs">
   <button class="tab-btn active" data-tab="review">Review Contract</button>
   <button class="tab-btn" data-tab="criteria">Manage Criteria</button>
+  <button class="tab-btn" data-tab="history">History</button>
 </div>
 
 <!-- REVIEW TAB -->
@@ -304,10 +316,10 @@
       <div class="drop-zone" id="drop-zone">
         <div class="drop-icon">📄</div>
         <p>Drag and drop your contract here, or <strong id="browse-link">browse to upload</strong></p>
-        <p>Supports PDF and TXT files</p>
+        <p>Supports PDF, DOCX, and TXT files</p>
         <div class="file-chosen" id="file-chosen"></div>
       </div>
-      <input type="file" id="file-input" accept=".pdf,.txt,application/pdf,text/plain" />
+      <input type="file" id="file-input" accept=".pdf,.txt,.docx,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
     </div>
 
     <div style="margin-bottom: 1.5rem;">
@@ -326,7 +338,10 @@
     <div class="review-output" id="review-output">
       <div class="review-header">
         <h2>Review Report</h2>
-        <button class="btn btn-secondary" id="copy-btn" style="font-size:0.8rem;padding:0.4rem 0.9rem;">Copy</button>
+        <div style="display:flex;gap:0.5rem;">
+          <button class="btn btn-secondary" id="download-btn" style="font-size:0.8rem;padding:0.4rem 0.9rem;">Download PDF</button>
+          <button class="btn btn-secondary" id="copy-btn" style="font-size:0.8rem;padding:0.4rem 0.9rem;">Copy</button>
+        </div>
       </div>
       <div id="review-content"></div>
     </div>
@@ -347,6 +362,27 @@
       </div>
     </div>
   </div>
+
+  <!-- HISTORY TAB -->
+  <div id="tab-history" class="tab-panel">
+    <div class="card">
+      <h2>Review History</h2>
+      <p style="font-size:0.88rem;color:var(--muted);margin-bottom:1rem;">
+        Previously reviewed contracts. Click an entry to view its full report.
+      </p>
+      <div id="history-list"></div>
+      <p id="history-empty" style="color:var(--muted);font-size:0.9rem;display:none;">No reviews yet.</p>
+    </div>
+    <div class="review-output" id="history-output">
+      <div class="review-header">
+        <h2 id="history-title">Review Report</h2>
+        <div style="display:flex;gap:0.5rem;">
+          <button class="btn btn-secondary" id="history-download-btn" style="font-size:0.8rem;padding:0.4rem 0.9rem;">Download PDF</button>
+        </div>
+      </div>
+      <div id="history-content"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -358,8 +394,22 @@
       const target = btn.dataset.tab;
       tabBtns.forEach(b => b.classList.toggle('active', b === btn));
       tabPanels.forEach(p => p.classList.toggle('active', p.id === `tab-${target}`));
+      if (target === 'history') loadHistory();
     });
   });
+
+  // --- PDF export helper ---
+  function downloadReportPDF(element, name) {
+    const safe = (name || 'contract').replace(/\.[^.]+$/, '');
+    const opt = {
+      margin: 12,
+      filename: `OL-Review-${safe}.pdf`,
+      image: { type: 'jpeg', quality: 0.98 },
+      html2canvas: { scale: 2, useCORS: true },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+    };
+    html2pdf().set(opt).from(element).save();
+  }
 
   // --- File Upload ---
   const dropZone = document.getElementById('drop-zone');
@@ -441,6 +491,11 @@
     });
   });
 
+  // Download PDF (current review)
+  document.getElementById('download-btn').addEventListener('click', () => {
+    downloadReportPDF(reviewContent, selectedFile ? selectedFile.name : 'contract');
+  });
+
   // --- Criteria ---
   const criteriaTextarea = document.getElementById('criteria-textarea');
   const saveCriteriaBtn = document.getElementById('save-criteria-btn');
@@ -474,6 +529,68 @@
     } finally {
       saveCriteriaBtn.disabled = false;
     }
+  });
+
+  // --- History ---
+  const historyList = document.getElementById('history-list');
+  const historyEmpty = document.getElementById('history-empty');
+  const historyOutput = document.getElementById('history-output');
+  const historyContent = document.getElementById('history-content');
+  const historyTitle = document.getElementById('history-title');
+  let currentHistoryName = 'contract';
+
+  function fmtDate(iso) {
+    try { return new Date(iso).toLocaleString(); } catch (e) { return iso; }
+  }
+
+  async function loadHistory() {
+    historyOutput.classList.remove('visible');
+    try {
+      const res = await fetch('/history');
+      const data = await res.json();
+      const items = data.history || [];
+      historyList.innerHTML = '';
+      historyEmpty.style.display = items.length ? 'none' : 'block';
+      items.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'history-item';
+        row.innerHTML = `<div class="meta"><span class="fname"></span><span class="date"></span></div><button class="del" title="Delete">&times;</button>`;
+        row.querySelector('.fname').textContent = item.filename;
+        row.querySelector('.date').textContent = fmtDate(item.created_at);
+        row.querySelector('.meta').addEventListener('click', () => viewHistory(item.id));
+        row.querySelector('.del').addEventListener('click', (e) => { e.stopPropagation(); deleteHistory(item.id); });
+        historyList.appendChild(row);
+      });
+    } catch (e) {
+      historyList.innerHTML = '<p style="color:#DC2626;">Failed to load history.</p>';
+    }
+  }
+
+  async function viewHistory(id) {
+    try {
+      const res = await fetch(`/history/${id}`);
+      if (!res.ok) throw new Error('Not found');
+      const data = await res.json();
+      currentHistoryName = data.filename || 'contract';
+      historyTitle.textContent = `${data.filename} — ${fmtDate(data.created_at)}`;
+      historyContent.innerHTML = marked.parse(data.review || '');
+      historyOutput.classList.add('visible');
+      historyOutput.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) { alert('Failed to load review: ' + e.message); }
+  }
+
+  async function deleteHistory(id) {
+    if (!confirm('Delete this review?')) return;
+    try {
+      const res = await fetch(`/history/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Delete failed');
+      historyOutput.classList.remove('visible');
+      loadHistory();
+    } catch (e) { alert('Failed to delete: ' + e.message); }
+  }
+
+  document.getElementById('history-download-btn').addEventListener('click', () => {
+    downloadReportPDF(historyContent, currentHistoryName);
   });
 </script>
 </body>

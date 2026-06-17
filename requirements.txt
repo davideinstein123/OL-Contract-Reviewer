@@ -2,5 +2,6 @@ fastapi
 uvicorn[standard]
 anthropic
 pdfplumber
+python-docx
 python-multipart
 python-dotenv

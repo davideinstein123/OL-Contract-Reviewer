@@ -1,5 +1,8 @@
 import os
 import io
+import json
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
@@ -9,6 +12,7 @@ from pydantic import BaseModel
 from dotenv import load_dotenv
 import anthropic
 import pdfplumber
+import docx
 
 load_dotenv()
 
@@ -17,6 +21,7 @@ app = FastAPI(title="OL Contract Reviewer")
 BASE_DIR = Path(__file__).parent
 CRITERIA_PATH = BASE_DIR / "criteria.md"
 STATIC_DIR = BASE_DIR / "static"
+HISTORY_PATH = BASE_DIR / "history.json"
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -43,27 +48,58 @@ async def save_criteria(body: CriteriaUpdate):
     return JSONResponse({"status": "ok"})
 
 
+def _load_history():
+    if not HISTORY_PATH.exists():
+        return []
+    try:
+        return json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def _save_history(entries):
+    HISTORY_PATH.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+
+
+def _extract_text(file: UploadFile, file_bytes: bytes) -> str:
+    """Extract plain text from an uploaded PDF, DOCX, or text file."""
+    name = (file.filename or "").lower()
+    content_type = file.content_type or ""
+
+    if "pdf" in content_type or name.endswith(".pdf"):
+        try:
+            with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                pages = [page.extract_text() or "" for page in pdf.pages]
+            return "\n\n".join(pages).strip()
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {e}")
+
+    if name.endswith(".docx") or "officedocument.wordprocessingml" in content_type:
+        try:
+            document = docx.Document(io.BytesIO(file_bytes))
+            parts = [p.text for p in document.paragraphs if p.text]
+            for table in document.tables:
+                for row in table.rows:
+                    cells = [c.text for c in row.cells if c.text]
+                    if cells:
+                        parts.append(" | ".join(cells))
+            return "\n".join(parts).strip()
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse DOCX: {e}")
+
+    try:
+        return file_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return file_bytes.decode("latin-1")
+
+
 @app.post("/review")
 async def review_contract(
     file: UploadFile = File(...),
     criteria_override: str = Form(None),
 ):
-    # Extract text from uploaded file
-    content_type = file.content_type or ""
     file_bytes = await file.read()
-
-    if "pdf" in content_type or file.filename.lower().endswith(".pdf"):
-        try:
-            with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-                pages = [page.extract_text() or "" for page in pdf.pages]
-            contract_text = "\n\n".join(pages).strip()
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {e}")
-    else:
-        try:
-            contract_text = file_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            contract_text = file_bytes.decode("latin-1")
+    contract_text = _extract_text(file, file_bytes)
 
     if not contract_text.strip():
         raise HTTPException(status_code=400, detail="No text could be extracted from the file.")
@@ -105,7 +141,6 @@ Be concise, specific, and practical. Quote relevant contract language where help
         with client.messages.stream(
             model="claude-sonnet-4-6",
             max_tokens=4096,
-            thinking={"type": "adaptive"},
             system=system_prompt,
             messages=[
                 {
@@ -124,4 +159,44 @@ Be concise, specific, and practical. Quote relevant contract language where help
         if block.type == "text":
             review_text += block.text
 
-    return JSONResponse({"review": review_text})
+    # Persist to history
+    entry = {
+        "id": uuid.uuid4().hex,
+        "filename": file.filename or "contract",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "review": review_text,
+    }
+    history = _load_history()
+    history.insert(0, entry)
+    _save_history(history)
+
+    return JSONResponse({"id": entry["id"], "review": review_text})
+
+
+@app.get("/history")
+async def list_history():
+    """Return history entries without the full review body (for listing)."""
+    entries = _load_history()
+    summary = [
+        {"id": e["id"], "filename": e["filename"], "created_at": e["created_at"]}
+        for e in entries
+    ]
+    return JSONResponse({"history": summary})
+
+
+@app.get("/history/{entry_id}")
+async def get_history_entry(entry_id: str):
+    for e in _load_history():
+        if e["id"] == entry_id:
+            return JSONResponse(e)
+    raise HTTPException(status_code=404, detail="Review not found.")
+
+
+@app.delete("/history/{entry_id}")
+async def delete_history_entry(entry_id: str):
+    history = _load_history()
+    remaining = [e for e in history if e["id"] != entry_id]
+    if len(remaining) == len(history):
+        raise HTTPException(status_code=404, detail="Review not found.")
+    _save_history(remaining)
+    return JSONResponse({"status": "ok"})
